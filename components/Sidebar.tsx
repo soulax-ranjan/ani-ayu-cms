@@ -48,6 +48,15 @@ export default function Sidebar({ isCollapsed, setIsCollapsed, isMobileOpen, set
                 </svg>
             )
         },
+        {
+            name: 'Reels',
+            href: '/admin/reels',
+            icon: (
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.55-2.28A1 1 0 0121 8.62v6.76a1 1 0 01-1.45.9L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+            )
+        },
     ];
 
     return (
