@@ -6,12 +6,11 @@ import {
     ApiError, addRecentReel, createReelJob, getRecentReels, getReelConfig, removeRecentReel, useObjectUrl, useReelJob,
     type RecentReel, type ReelConfig,
 } from '../../lib/reelsApi';
-import { GarmentDrop, FilePick, checkImage } from './FileFields';
+import { PhotoPicker, FilePick, checkImage } from './FileFields';
 import ReelPreview, { type LogoPosition } from './ReelPreview';
 import RecentReels from './RecentReels';
 
 const LAST_JOB_KEY = 'reelLastJob';
-const MAX_SHOTS = 5;
 const LOGO_POSITIONS: { id: LogoPosition; label: string }[] = [
     { id: 'top-right', label: 'Top right' },
     { id: 'top-left', label: 'Top left' },
@@ -20,19 +19,32 @@ const LOGO_POSITIONS: { id: LogoPosition; label: string }[] = [
 ];
 
 const label = 'text-xs font-black text-gray-400 uppercase tracking-widest ml-1';
+const usd = (n: number) => `$${n.toFixed(2)}`;
 
-function Chip({ on, disabled, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+/** Small look-alike of the API's end card (ani-ayu-api src/lib/reels/endcard.js), drawn in 1080x1920 units. */
+function EndCardPreview({ backgroundUrl, logoUrl, website, label }: { backgroundUrl: string | null; logoUrl: string | null; website: string; label: string }) {
+    const ivory = '#f8f2ea';
+    const serif = "'Cormorant Garamond', Georgia, serif";
+    const ctaY = logoUrl ? 1330 : 1205;
     return (
-        <button
-            type="button"
-            disabled={disabled}
-            onClick={onClick}
-            aria-pressed={on}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold border transition-all disabled:opacity-50 disabled:cursor-not-allowed
-                ${on ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'}`}
-        >
-            {children}
-        </button>
+        <div className="shrink-0 mx-auto rounded-lg overflow-hidden relative shadow-sm" style={{ width: 150, aspectRatio: '9 / 16', background: '#140e0a' }} aria-label="Ending preview">
+            {/* The reel's last frame under a deep, warm fade (as the API draws it). */}
+            {backgroundUrl && <img src={backgroundUrl} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover" style={{ filter: 'blur(1px)', transform: 'scale(1.03)' }} />}
+            <div className="absolute inset-0" style={{ background: 'linear-gradient(rgba(20,14,10,0.15), rgba(20,14,10,0.55) 35%, rgba(20,14,10,0.72) 75%, rgba(20,14,10,0.85))' }} />
+            <svg viewBox="0 0 1080 1920" className="absolute inset-0 w-full h-full" aria-hidden>
+                {logoUrl ? (
+                    <>
+                        <image href={logoUrl} x="220" y="730" width="640" height="230" preserveAspectRatio="xMidYMax meet" style={{ filter: 'brightness(0) invert(0.96)' }} />
+                        <text x="540" y="1205" textAnchor="middle" fill={ivory} fontSize="78" fontStyle="italic" fontFamily={serif}>{website}</text>
+                    </>
+                ) : (
+                    <text x="540" y="930" textAnchor="middle" fill={ivory} fontSize="104" fontStyle="italic" fontFamily={serif}>{website}</text>
+                )}
+                <line x1="470" y1="1085" x2="610" y2="1085" stroke="#c9a46a" strokeWidth="3" />
+                <text x="540" y={ctaY} textAnchor="middle" fill={ivory} fontSize="28" fontWeight="600" letterSpacing="12" fontFamily="Poppins, system-ui, sans-serif">{label.toUpperCase()}</text>
+                <line x1="430" y1={ctaY + 26} x2="650" y2={ctaY + 26} stroke={ivory} strokeWidth="2" opacity="0.8" />
+            </svg>
+        </div>
     );
 }
 
@@ -41,10 +53,10 @@ export default function ReelStudio() {
     const [config, setConfig] = useState<ReelConfig | null>(null);
     const [configError, setConfigError] = useState<ApiError | null>(null);
 
-    const [garment, setGarment] = useState<File | null>(null);
-    const [removeBg, setRemoveBg] = useState(true);
-    const [shots, setShots] = useState<string[]>([]);
-    const [style, setStyle] = useState('minimal');
+    const [photos, setPhotos] = useState<File[]>([]);
+    const [endCard, setEndCard] = useState(true);
+    const [endWebsite, setEndWebsite] = useState('');
+    const [endLabel, setEndLabel] = useState('');
     const [logo, setLogo] = useState<File | null>(null);
     const [logoPosition, setLogoPosition] = useState<LogoPosition>('top-right');
     const [logoScale, setLogoScale] = useState(0.2);
@@ -58,7 +70,10 @@ export default function ReelStudio() {
     const [recent, setRecent] = useState<RecentReel[]>([]);
     const refreshRecent = () => setRecent(getRecentReels());
 
-    const garmentUrl = useObjectUrl(garment);
+    const firstPhotoUrl = useObjectUrl(photos[0] ?? null);
+    const lastPhotoUrl = useObjectUrl(photos.length ? photos[photos.length - 1] : null);
+    // Paid AI clips actually used: no more than the photos chosen (or the full allowance before any are).
+    const estimatedCost = config ? Math.min(config.aiClips, photos.length || config.aiClips) * config.aiClipCostUsd : 0;
     const logoUrl = useObjectUrl(logo);
     const busy = submitting || job?.status === 'running';
     const sessionExpired = [configError, pollError].some((e) => e?.status === 401 || e?.status === 403);
@@ -67,8 +82,10 @@ export default function ReelStudio() {
         getReelConfig()
             .then((c) => {
                 setConfig(c);
-                setShots(c.shots.filter((s) => s.default).map((s) => s.id));
-                if (c.styles[0] && !c.styles.some((s) => s.id === 'minimal')) setStyle(c.styles[0].id);
+                if (c.endCard) {
+                    setEndWebsite(c.endCard.website);
+                    setEndLabel(c.endCard.label);
+                }
             })
             .catch((e) => setConfigError(e instanceof ApiError ? e : new ApiError(String(e?.message || e), 0)));
 
@@ -99,23 +116,23 @@ export default function ReelStudio() {
         router.replace(`/admin/reels?job=${id}`);
     };
 
-    const toggleShot = (id: string) =>
-        setShots((cur) => (cur.includes(id) ? cur.filter((s) => s !== id) : cur.length < MAX_SHOTS ? [...cur, id] : cur));
-
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError(null);
-        if (!garment) return setFormError('Add a product photo first.');
-        if (shots.length < 2) return setFormError('Pick at least 2 shots.');
+        if (!config) return;
+        if (photos.length < config.minImages) return setFormError(`Add at least ${config.minImages} photos.`);
 
         const fd = new FormData();
-        fd.append('shots', JSON.stringify(shots));
-        fd.append('style', style);
-        fd.append('removeBg', String(removeBg));
         fd.append('logoPosition', logoPosition);
+        fd.append('endCard', String(endCard));
+        if (endCard) {
+            fd.append('endCardWebsite', endWebsite.trim());
+            fd.append('endCardLabel', endLabel.trim());
+        }
         fd.append('logoScale', String(logoScale));
         if (!music && track) fd.append('track', track);
-        fd.append('garment', garment);
+        // Repeated field, in play order.
+        photos.forEach((f) => fd.append('images', f));
         if (logo) fd.append('logo', logo);
         if (music) fd.append('music', music);
 
@@ -164,12 +181,12 @@ export default function ReelStudio() {
                 <div>
                     <h1 className="text-3xl font-bold text-gray-900 tracking-tight">Reels</h1>
                     <p className="text-sm text-gray-500 mt-1">
-                        Turn one product photo into a 9-second Instagram reel with hanging and tabletop shots.
+                        Turn your product photos into an Instagram reel ({config?.reelSeconds ?? 11} seconds). AI adds the motion.
                     </p>
                 </div>
                 {config && (
                     <span className={`px-3 py-1 rounded-full text-xs font-bold ${config.mock ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>
-                        {config.mock ? 'Test mode: no AI, no cost' : 'AI mode: about $1.70 per reel'}
+                        {config.mock ? 'Test mode: no AI, no cost' : `AI mode: about ${usd(estimatedCost)} per reel`}
                     </span>
                 )}
             </header>
@@ -184,42 +201,38 @@ export default function ReelStudio() {
                 <form onSubmit={submit} className="lg:col-span-2 space-y-6">
                     <fieldset disabled={busy} className="space-y-6">
                         <section className="md-card p-5 space-y-4">
-                            <h2 className="text-lg font-black text-gray-900">1. Product photo</h2>
-                            <GarmentDrop file={garment} disabled={busy} onFile={(f) => { setGarment(f); setFormError(null); }} onError={setFormError} />
-                            <label className="flex items-center gap-2 text-sm text-gray-700">
-                                <input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} className="w-4 h-4" />
-                                Remove the background automatically
-                            </label>
-                        </section>
-
-                        <section className="md-card p-5 space-y-5">
                             <div>
-                                <h2 className="text-lg font-black text-gray-900">2. Shots</h2>
-                                <p className="text-xs text-gray-500 mt-1">Pick 2–{MAX_SHOTS}. They play in the order you pick them.</p>
+                                <h2 className="text-lg font-black text-gray-900">1. Photos</h2>
+                                <p className="text-xs text-gray-500 mt-1">
+                                    {config
+                                        ? `Add ${config.minImages}–${config.maxImages} photos. Each one becomes a clip, played in this order.`
+                                        : 'Each photo becomes a clip, played in this order.'}{' '}
+                                    Vertical photos fill the frame best; others get a soft blurred border.
+                                </p>
                             </div>
-                            <div className="flex flex-wrap gap-2">
-                                {config?.shots.map((s) => {
-                                    const n = shots.indexOf(s.id);
-                                    return (
-                                        <Chip key={s.id} on={n >= 0} disabled={busy || (n < 0 && shots.length >= MAX_SHOTS)} onClick={() => toggleShot(s.id)}>
-                                            {n >= 0 && <span className="w-5 h-5 rounded-full bg-white text-gray-900 text-xs flex items-center justify-center">{n + 1}</span>}
-                                            {s.label}
-                                        </Chip>
-                                    );
-                                }) ?? <span className="text-sm text-gray-400">Loading…</span>}
-                            </div>
-                            <div className="space-y-2">
-                                <span className={label}>Look</span>
-                                <div className="flex flex-wrap gap-2">
-                                    {config?.styles.map((s) => (
-                                        <Chip key={s.id} on={style === s.id} disabled={busy} onClick={() => setStyle(s.id)}>{s.label}</Chip>
-                                    ))}
-                                </div>
-                            </div>
+                            {config ? (
+                                <PhotoPicker
+                                    files={photos}
+                                    max={config.maxImages}
+                                    aiCount={config.aiClips}
+                                    disabled={busy}
+                                    onChange={(f) => { setPhotos(f); setFormError(null); }}
+                                    onError={setFormError}
+                                />
+                            ) : (
+                                <p className="text-sm text-gray-400">{configError ? 'Unavailable until the settings load.' : 'Loading…'}</p>
+                            )}
+                            {config && !config.mock && (
+                                <p className="text-xs text-gray-500">
+                                    {config.aiClips === 0
+                                        ? 'All photos get a free zoom/pan.'
+                                        : `${config.aiClips === 1 ? 'Photo 1 gets' : `Photos 1–${config.aiClips} get`} AI motion (about ${usd(config.aiClipCostUsd)} each); the rest get a free zoom/pan. Put your best photo first.`}
+                                </p>
+                            )}
                         </section>
 
                         <section className="md-card p-5 space-y-5">
-                            <h2 className="text-lg font-black text-gray-900">3. Logo and music</h2>
+                            <h2 className="text-lg font-black text-gray-900">2. Logo and music</h2>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                                 <div className="space-y-2">
                                     <span className={label}>Logo</span>
@@ -259,6 +272,58 @@ export default function ReelStudio() {
                                 Use music you have a licence for. Instagram may mute commercial songs.
                             </p>
                         </section>
+
+                        <section className="md-card p-5 space-y-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h2 className="text-lg font-black text-gray-900">3. Shop now ending</h2>
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        The last {config?.endCard?.seconds ?? 2.5} seconds: your logo, the website and the button text fade in over the reel's last scene.
+                                    </p>
+                                </div>
+                                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                                    <input type="checkbox" checked={endCard} onChange={(e) => setEndCard(e.target.checked)} className="w-4 h-4" />
+                                    Add ending
+                                </label>
+                            </div>
+                            {endCard && (
+                                <div className="flex flex-col sm:flex-row gap-5">
+                                    <div className="flex-1 space-y-4">
+                                        <div className="space-y-2">
+                                            <span className={label}>Website</span>
+                                            <input
+                                                type="text"
+                                                value={endWebsite}
+                                                maxLength={config?.endCard?.maxWebsiteChars ?? 40}
+                                                onChange={(e) => setEndWebsite(e.target.value)}
+                                                placeholder={config?.endCard?.website ?? 'aniayu.in'}
+                                                className="md-input"
+                                            />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <span className={label}>Button text</span>
+                                            <input
+                                                type="text"
+                                                value={endLabel}
+                                                maxLength={config?.endCard?.maxLabelChars ?? 20}
+                                                onChange={(e) => setEndLabel(e.target.value)}
+                                                placeholder={config?.endCard?.label ?? 'Shop now'}
+                                                className="md-input"
+                                            />
+                                        </div>
+                                        {!logo && (
+                                            <p className="text-xs text-gray-500">Upload a logo above to show it at the top of the ending.</p>
+                                        )}
+                                    </div>
+                                    <EndCardPreview
+                                        backgroundUrl={lastPhotoUrl}
+                                        logoUrl={logoUrl}
+                                        website={endWebsite.trim() || config?.endCard?.website || 'aniayu.in'}
+                                        label={endLabel.trim() || config?.endCard?.label || 'Shop now'}
+                                    />
+                                </div>
+                            )}
+                        </section>
                     </fieldset>
 
                     {formError && (
@@ -278,7 +343,7 @@ export default function ReelStudio() {
                 </form>
 
                 <aside className="lg:sticky lg:top-8 space-y-4">
-                    <ReelPreview job={job} stalled={stalled} garmentUrl={garmentUrl} logoUrl={logoUrl} logoPosition={logoPosition} logoScale={logoScale} onReset={reset} />
+                    <ReelPreview job={job} stalled={stalled} photoUrl={firstPhotoUrl} logoUrl={logoUrl} logoPosition={logoPosition} logoScale={logoScale} onReset={reset} />
                     <RecentReels reels={recent} activeId={jobId} activeJob={job} onOpen={openReel} onChange={refreshRecent} />
                 </aside>
             </div>

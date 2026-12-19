@@ -1,8 +1,19 @@
 import { useEffect, useState } from 'react';
 import { API_BASE_URL } from './config';
 
-export interface ReelOption { id: string; label: string; default?: boolean }
-export interface ReelConfig { mock: boolean; shots: ReelOption[]; styles: ReelOption[]; tracks: string[] }
+export interface ReelConfig {
+    mock: boolean;
+    minImages: number;
+    maxImages: number;
+    /** How many of the first photos get a paid AI motion clip; the rest get a free zoom/pan. */
+    aiClips: number;
+    aiClipCostUsd: number;
+    maxCostUsd: number;
+    reelSeconds: number;
+    /** Defaults and limits for the "Shop now" end card. */
+    endCard: { website: string; label: string; seconds: number; maxWebsiteChars: number; maxLabelChars: number };
+    tracks: string[];
+}
 export interface ReelScene { id: string; label: string; url: string }
 export interface ReelJob {
     id: string;
@@ -10,7 +21,7 @@ export interface ReelJob {
     step: string;
     progress: number;
     log: string[];
-    outputs: { cutout?: string; enhanced?: string; scenes?: ReelScene[]; reel?: string };
+    outputs: { cutout?: string; enhanced?: string; scenes?: ReelScene[]; endCard?: string; reel?: string };
     error: string | null;
     createdAt: number;
 }

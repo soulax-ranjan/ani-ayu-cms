@@ -12,66 +12,108 @@ export function checkImage(file: File): string | null {
     return null;
 }
 
-interface GarmentDropProps {
-    file: File | null;
+// Stable React key per File object, even when the same photo is added twice.
+const fileIds = new WeakMap<File, number>();
+let nextFileId = 0;
+const fileKey = (f: File) => {
+    if (!fileIds.has(f)) fileIds.set(f, ++nextFileId);
+    return fileIds.get(f)!;
+};
+
+function PhotoThumb({ file, index, ai, count, disabled, onMove, onRemove }: {
+    file: File; index: number; ai: boolean; count: number; disabled?: boolean;
+    onMove: (from: number, to: number) => void; onRemove: (index: number) => void;
+}) {
+    const url = useObjectUrl(file);
+    const btn = 'w-7 h-7 rounded-full bg-white shadow text-gray-700 text-sm hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed';
+    return (
+        <li className="relative rounded-xl overflow-hidden bg-gray-100 border border-gray-200" style={{ aspectRatio: '9 / 16' }}>
+            {url && <img src={url} alt={`Photo ${index + 1}`} className="w-full h-full object-cover" />}
+            <span className="absolute top-2 left-2 w-6 h-6 rounded-full bg-gray-900 text-white text-xs font-bold flex items-center justify-center">{index + 1}</span>
+            {ai && (
+                <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-indigo-600 text-white font-bold" style={{ fontSize: 10, lineHeight: '14px' }} title="Animated with AI">
+                    AI
+                </span>
+            )}
+            <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1">
+                <button type="button" className={btn} disabled={disabled || index === 0} onClick={() => onMove(index, index - 1)} aria-label={`Move photo ${index + 1} earlier`}>←</button>
+                <button type="button" className={`${btn} hover:text-red-600`} disabled={disabled} onClick={() => onRemove(index)} aria-label={`Remove photo ${index + 1}`}>×</button>
+                <button type="button" className={btn} disabled={disabled || index === count - 1} onClick={() => onMove(index, index + 1)} aria-label={`Move photo ${index + 1} later`}>→</button>
+            </div>
+        </li>
+    );
+}
+
+interface PhotoPickerProps {
+    files: File[];
+    max: number;
+    /** How many of the first photos get AI motion (the rest get a free zoom/pan). */
+    aiCount: number;
     disabled?: boolean;
-    onFile: (file: File) => void;
+    onChange: (files: File[]) => void;
     onError: (message: string) => void;
 }
 
-/** Large drag-and-drop area for the product photo, with a preview once chosen. */
-export function GarmentDrop({ file, disabled, onFile, onError }: GarmentDropProps) {
+/** Choose, drop, reorder and remove the photos that become the reel's clips, in play order. */
+export function PhotoPicker({ files, max, aiCount, disabled, onChange, onError }: PhotoPickerProps) {
     const [over, setOver] = useState(false);
-    const preview = useObjectUrl(file);
     const inputRef = useRef<HTMLInputElement>(null);
+    const full = files.length >= max;
 
-    const take = (f?: File | null) => {
-        if (!f) return;
-        const problem = checkImage(f);
-        if (problem) onError(problem);
-        else onFile(f);
+    const add = (list?: FileList | null) => {
+        if (!list?.length) return;
+        const picked = Array.from(list);
+        const bad = picked.map(checkImage).find(Boolean);
+        const ok = picked.filter((f) => !checkImage(f));
+        const room = max - files.length;
+        if (bad) onError(bad);
+        else if (ok.length > room) onError(`A reel takes up to ${max} photos, so only the first ${room} were added.`);
+        if (ok.length && room > 0) onChange([...files, ...ok.slice(0, room)]);
     };
+    const move = (from: number, to: number) => {
+        const next = [...files];
+        const [f] = next.splice(from, 1);
+        next.splice(to, 0, f);
+        onChange(next);
+    };
+    const remove = (i: number) => onChange(files.filter((_, n) => n !== i));
 
     return (
         <div
-            role="button"
-            tabIndex={0}
-            aria-disabled={disabled}
-            onClick={() => !disabled && inputRef.current?.click()}
-            onKeyDown={(e) => { if (!disabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click(); } }}
-            onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true); }}
+            onDragOver={(e) => { e.preventDefault(); if (!disabled && !full) setOver(true); }}
             onDragLeave={() => setOver(false)}
-            onDrop={(e) => { e.preventDefault(); setOver(false); if (!disabled) take(e.dataTransfer.files?.[0]); }}
-            className={`relative flex items-center justify-center rounded-2xl border-2 border-dashed transition-all text-center overflow-hidden
-                ${disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}
-                ${over ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-gray-50 hover:border-indigo-300'}`}
-            style={{ minHeight: 240 }}
+            onDrop={(e) => { e.preventDefault(); setOver(false); if (!disabled && !full) add(e.dataTransfer.files); }}
+            className={`rounded-2xl border-2 border-dashed p-3 transition-all ${over ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-gray-50'}`}
         >
             <input
                 ref={inputRef}
                 type="file"
+                multiple
                 accept="image/png,image/jpeg,image/webp"
                 className="hidden"
                 disabled={disabled}
-                onChange={(e) => { take(e.target.files?.[0]); e.target.value = ''; }}
+                onChange={(e) => { add(e.target.files); e.target.value = ''; }}
             />
-            {preview ? (
-                <>
-                    <img src={preview} alt="Selected product" className="object-contain" style={{ maxHeight: 320, maxWidth: '100%' }} />
-                    {!disabled && (
-                        <span className="absolute bottom-3 right-3 px-3 py-1 rounded-full bg-white shadow text-xs font-semibold text-gray-700">
-                            Replace photo
-                        </span>
-                    )}
-                </>
-            ) : (
-                <div className="p-6 text-gray-500">
-                    <svg className="w-10 h-10 mx-auto mb-3 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14M14 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                    </svg>
-                    <p className="font-semibold text-gray-800">Drop a product photo here, or click to choose one</p>
-                    <p className="text-xs mt-1">JPG, PNG or WebP, up to 50 MB. One garment, clearly visible.</p>
-                </div>
+            <ul className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+                {files.map((f, i) => (
+                    <PhotoThumb key={fileKey(f)} file={f} index={i} ai={i < aiCount} count={files.length} disabled={disabled} onMove={move} onRemove={remove} />
+                ))}
+                {!full && (
+                    <li style={{ aspectRatio: '9 / 16' }}>
+                        <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => inputRef.current?.click()}
+                            className="w-full h-full rounded-xl border-2 border-dashed border-gray-300 bg-white text-gray-500 hover:border-indigo-400 hover:text-indigo-600 flex flex-col items-center justify-center gap-1 p-2 text-center disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            <span className="text-2xl leading-none">+</span>
+                            <span className="text-xs font-semibold">{files.length ? 'Add photo' : 'Add photos'}</span>
+                        </button>
+                    </li>
+                )}
+            </ul>
+            {files.length === 0 && (
+                <p className="text-xs text-gray-500 mt-3 text-center">Drop photos here, or click Add photos. You can pick several at once.</p>
             )}
         </div>
     );
