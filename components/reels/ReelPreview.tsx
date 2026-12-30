@@ -12,12 +12,11 @@ const LOGO_STYLE: Record<LogoPosition, React.CSSProperties> = {
     center: { left: '50%', top: '50%', transform: 'translate(-50%, -50%)' },
 };
 
+// `at` matches the progress the API sets when each step starts.
 const STEPS = [
-    { label: 'Remove background', at: 5 },
-    { label: 'Retouch photo', at: 15 },
-    { label: 'Create scenes', at: 30 },
-    { label: 'Animate shots (slowest step)', at: 50 },
-    { label: 'Edit the 9s reel', at: 85 },
+    { label: 'Prepare photos', at: 10 },
+    { label: 'Animate photos (slowest step)', at: 30 },
+    { label: 'Edit the reel', at: 85 },
 ];
 
 type StepState = 'pending' | 'active' | 'done' | 'skipped' | 'failed';
@@ -25,7 +24,6 @@ type StepState = 'pending' | 'active' | 'done' | 'skipped' | 'failed';
 function stepStates(job: ReelJob): StepState[] {
     return STEPS.map((s, i) => {
         const next = STEPS[i + 1]?.at ?? 100;
-        if (i === 0 && !job.outputs.cutout && job.progress >= STEPS[1].at) return 'skipped';
         if (job.progress >= next) return 'done';
         if (job.progress >= s.at) return job.status === 'error' ? 'failed' : 'active';
         return 'pending';
@@ -43,16 +41,23 @@ interface ReelPreviewProps {
     job: ReelJob | null;
     /** The job says it is running but has not moved for a long time. */
     stalled?: boolean;
-    garmentUrl: string | null;
+    /** The first chosen photo, shown as a layout preview before the reel exists. */
+    photoUrl: string | null;
     logoUrl: string | null;
     logoPosition: LogoPosition;
     logoScale: number;
     onReset: () => void;
+    /** Makes a failed reel again from its saved photos and AI clips. */
+    onRetry?: () => void;
+    retrying?: boolean;
+    retryError?: string | null;
 }
 
-export default function ReelPreview({ job, stalled = false, garmentUrl, logoUrl, logoPosition, logoScale, onReset }: ReelPreviewProps) {
+export default function ReelPreview({ job, stalled = false, photoUrl, logoUrl, logoPosition, logoScale, onReset, onRetry, retrying = false, retryError }: ReelPreviewProps) {
     const reel = job?.status === 'done' ? job.outputs.reel : undefined;
     const states = job ? stepStates(job) : [];
+    const savedClips = job?.outputs.aiClips?.length ?? 0;
+    const canRetry = job?.status === 'error' && savedClips > 0 && !!onRetry;
 
     return (
         <div className="space-y-4">
@@ -60,13 +65,15 @@ export default function ReelPreview({ job, stalled = false, garmentUrl, logoUrl,
             <div className="mx-auto bg-gray-900 rounded-3xl overflow-hidden shadow-md3 relative" style={{ aspectRatio: '9 / 16', maxWidth: 340, border: '8px solid #111827' }}>
                 {reel ? (
                     <video key={reel} src={reel} className="w-full h-full object-cover" controls autoPlay muted loop playsInline />
-                ) : garmentUrl ? (
-                    <div className="w-full h-full relative" style={{ background: '#efe9e1' }}>
-                        <img src={garmentUrl} alt="" className="w-full h-full object-contain p-6" />
+                ) : photoUrl ? (
+                    <div className="w-full h-full relative overflow-hidden">
+                        {/* Same framing as the API: whole photo over a blurred, zoomed copy of itself. */}
+                        <img src={photoUrl} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover" style={{ filter: 'blur(16px) brightness(0.96)', transform: 'scale(1.1)' }} />
+                        <img src={photoUrl} alt="First photo" className="relative w-full h-full object-contain" />
                         {logoUrl && (
                             <img src={logoUrl} alt="Logo placement" className="absolute" style={{ ...LOGO_STYLE[logoPosition], width: `${logoScale * 100}%`, opacity: 0.9 }} />
                         )}
-                        <span className="absolute left-0 right-0 bottom-3 text-center text-xs text-gray-500">Layout preview</span>
+                        <span className="absolute left-0 right-0 bottom-3 text-center text-xs text-white" style={{ textShadow: '0 1px 3px rgba(0,0,0,0.6)' }}>Layout preview</span>
                     </div>
                 ) : (
                     <div className="w-full h-full flex items-center justify-center p-6 text-center text-sm text-gray-400">
@@ -93,7 +100,7 @@ export default function ReelPreview({ job, stalled = false, garmentUrl, logoUrl,
                                     </button>
                                 </div>
                             ) : (
-                                <p className="text-xs text-gray-500">This usually takes 2–4 minutes. You can leave this page and come back.</p>
+                                <p className="text-xs text-gray-500">This usually takes 1–3 minutes. You can leave this page and come back.</p>
                             )}
                         </>
                     )}
@@ -108,6 +115,18 @@ export default function ReelPreview({ job, stalled = false, garmentUrl, logoUrl,
                     {job.status === 'error' && (
                         <div className="p-3 bg-red-50 border border-red-100 text-red-700 rounded-xl text-sm">
                             <strong>Reel failed:</strong> {job.error}
+                        </div>
+                    )}
+                    {canRetry && (
+                        <div className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl text-sm space-y-2">
+                            <p className="text-indigo-900">
+                                {savedClips === 1 ? 'The AI clip was saved' : `The ${savedClips} AI clips were saved`}, so you can make this reel again at no AI cost.
+                                It uses this reel's photos, with the logo, music and ending currently set in the form.
+                            </p>
+                            <button type="button" onClick={onRetry} disabled={retrying} className="md-btn-primary w-full text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                {retrying ? 'Starting…' : savedClips === 1 ? 'Retry with the saved AI clip' : 'Retry with the saved AI clips'}
+                            </button>
+                            {retryError && <p className="text-red-700 font-semibold">{retryError}</p>}
                         </div>
                     )}
                     {job.status !== 'running' && (
@@ -127,7 +146,7 @@ export default function ReelPreview({ job, stalled = false, garmentUrl, logoUrl,
 
             {job?.outputs.scenes && job.outputs.scenes.length > 0 && (
                 <div className="md-card p-4">
-                    <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">Scenes</h3>
+                    <h3 className="text-xs font-black text-gray-400 uppercase tracking-widest mb-3">Photos</h3>
                     <div className="grid grid-cols-3 gap-2">
                         {job.outputs.scenes.map((s) => (
                             <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="block group">
