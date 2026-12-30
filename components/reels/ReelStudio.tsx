@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-    ApiError, addRecentReel, createReelJob, getRecentReels, getReelConfig, removeRecentReel, useObjectUrl, useReelJob,
+    ApiError, addRecentReel, createReelJob, getRecentReels, getReelConfig, removeRecentReel, retryReelJob, useObjectUrl, useReelJob,
     type RecentReel, type ReelConfig,
 } from '../../lib/reelsApi';
 import { PhotoPicker, FilePick, checkImage } from './FileFields';
@@ -66,6 +66,7 @@ export default function ReelStudio() {
     const [jobId, setJobId] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
+    const [retryError, setRetryError] = useState<string | null>(null);
     const { job, pollError, stalled } = useReelJob(jobId);
     const [recent, setRecent] = useState<RecentReel[]>([]);
     const refreshRecent = () => setRecent(getRecentReels());
@@ -110,18 +111,16 @@ export default function ReelStudio() {
         }
     }, [pollError, router, jobId]);
 
+    useEffect(() => setRetryError(null), [jobId]);
+
     const openReel = (id: string) => {
         localStorage.setItem(LAST_JOB_KEY, id);
         setJobId(id);
         router.replace(`/admin/reels?job=${id}`);
     };
 
-    const submit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setFormError(null);
-        if (!config) return;
-        if (photos.length < config.minImages) return setFormError(`Add at least ${config.minImages} photos.`);
-
+    /** The logo, music and ending settings from the form; used by a new reel and by a retry. */
+    const settingsForm = () => {
         const fd = new FormData();
         fd.append('logoPosition', logoPosition);
         fd.append('endCard', String(endCard));
@@ -131,14 +130,16 @@ export default function ReelStudio() {
         }
         fd.append('logoScale', String(logoScale));
         if (!music && track) fd.append('track', track);
-        // Repeated field, in play order.
-        photos.forEach((f) => fd.append('images', f));
         if (logo) fd.append('logo', logo);
         if (music) fd.append('music', music);
+        return fd;
+    };
 
+    /** Starts a job and opens it; errors go to `onError`. */
+    const start = async (send: () => Promise<{ id: string }>, onError: (message: string) => void) => {
         setSubmitting(true);
         try {
-            const { id } = await createReelJob(fd);
+            const { id } = await send();
             localStorage.setItem(LAST_JOB_KEY, id);
             addRecentReel(id);
             refreshRecent();
@@ -147,10 +148,30 @@ export default function ReelStudio() {
         } catch (err) {
             const apiErr = err instanceof ApiError ? err : null;
             if (apiErr && (apiErr.status === 401 || apiErr.status === 403)) setConfigError(apiErr);
-            setFormError(apiErr?.message || 'Could not start the reel. Check your connection and try again.');
+            onError(apiErr?.message || 'Could not start the reel. Check your connection and try again.');
         } finally {
             setSubmitting(false);
         }
+    };
+
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setFormError(null);
+        if (!config) return;
+        if (photos.length < config.minImages) return setFormError(`Add at least ${config.minImages} photos.`);
+
+        const fd = settingsForm();
+        // Repeated field, in play order.
+        photos.forEach((f) => fd.append('images', f));
+        await start(() => createReelJob(fd), setFormError);
+    };
+
+    // Makes the open reel again from its saved photos and AI clips, with the form's current settings.
+    const retry = async () => {
+        if (!jobId) return;
+        setRetryError(null);
+        const sourceId = jobId;
+        await start(() => retryReelJob(sourceId, settingsForm()), setRetryError);
     };
 
     const reset = () => {
@@ -343,7 +364,18 @@ export default function ReelStudio() {
                 </form>
 
                 <aside className="lg:sticky lg:top-8 space-y-4">
-                    <ReelPreview job={job} stalled={stalled} photoUrl={firstPhotoUrl} logoUrl={logoUrl} logoPosition={logoPosition} logoScale={logoScale} onReset={reset} />
+                    <ReelPreview
+                        job={job}
+                        stalled={stalled}
+                        photoUrl={firstPhotoUrl}
+                        logoUrl={logoUrl}
+                        logoPosition={logoPosition}
+                        logoScale={logoScale}
+                        onReset={reset}
+                        onRetry={retry}
+                        retrying={submitting}
+                        retryError={retryError}
+                    />
                     <RecentReels reels={recent} activeId={jobId} activeJob={job} onOpen={openReel} onChange={refreshRecent} />
                 </aside>
             </div>

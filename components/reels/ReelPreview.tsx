@@ -47,11 +47,17 @@ interface ReelPreviewProps {
     logoPosition: LogoPosition;
     logoScale: number;
     onReset: () => void;
+    /** Makes a failed reel again from its saved photos and AI clips. */
+    onRetry?: () => void;
+    retrying?: boolean;
+    retryError?: string | null;
 }
 
-export default function ReelPreview({ job, stalled = false, photoUrl, logoUrl, logoPosition, logoScale, onReset }: ReelPreviewProps) {
+export default function ReelPreview({ job, stalled = false, photoUrl, logoUrl, logoPosition, logoScale, onReset, onRetry, retrying = false, retryError }: ReelPreviewProps) {
     const reel = job?.status === 'done' ? job.outputs.reel : undefined;
     const states = job ? stepStates(job) : [];
+    const savedClips = job?.outputs.aiClips?.length ?? 0;
+    const canRetry = job?.status === 'error' && savedClips > 0 && !!onRetry;
 
     return (
         <div className="space-y-4">
@@ -109,6 +115,18 @@ export default function ReelPreview({ job, stalled = false, photoUrl, logoUrl, l
                     {job.status === 'error' && (
                         <div className="p-3 bg-red-50 border border-red-100 text-red-700 rounded-xl text-sm">
                             <strong>Reel failed:</strong> {job.error}
+                        </div>
+                    )}
+                    {canRetry && (
+                        <div className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl text-sm space-y-2">
+                            <p className="text-indigo-900">
+                                {savedClips === 1 ? 'The AI clip was saved' : `The ${savedClips} AI clips were saved`}, so you can make this reel again at no AI cost.
+                                It uses this reel's photos, with the logo, music and ending currently set in the form.
+                            </p>
+                            <button type="button" onClick={onRetry} disabled={retrying} className="md-btn-primary w-full text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                {retrying ? 'Starting…' : savedClips === 1 ? 'Retry with the saved AI clip' : 'Retry with the saved AI clips'}
+                            </button>
+                            {retryError && <p className="text-red-700 font-semibold">{retryError}</p>}
                         </div>
                     )}
                     {job.status !== 'running' && (

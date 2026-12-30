@@ -21,9 +21,12 @@ export interface ReelJob {
     step: string;
     progress: number;
     log: string[];
-    outputs: { cutout?: string; enhanced?: string; scenes?: ReelScene[]; endCard?: string; reel?: string };
+    /** Paid AI clips are saved as soon as they are made, so a failed reel can be retried without paying again. */
+    outputs: { cutout?: string; enhanced?: string; scenes?: ReelScene[]; aiClips?: ReelScene[]; endCard?: string; reel?: string };
     error: string | null;
     createdAt: number;
+    /** Set on a retry: the reel whose saved photos and AI clips it reused. */
+    retryOf?: string;
 }
 
 export class ApiError extends Error {
@@ -46,6 +49,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const getReelConfig = () => request<ReelConfig>('/reels/config');
 export const createReelJob = (form: FormData) => request<{ id: string }>('/reels/jobs', { method: 'POST', body: form });
+/** Makes a reel again from its saved photos and AI clips (no AI cost). `form` holds the logo, music and ending settings, without photos. */
+export const retryReelJob = (id: string, form: FormData) =>
+    request<{ id: string }>(`/reels/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: form });
 export const getReelJob = (id: string) => request<ReelJob>(`/reels/jobs/${encodeURIComponent(id)}`);
 
 /** No progress for this long while running means the job is probably stuck. */
